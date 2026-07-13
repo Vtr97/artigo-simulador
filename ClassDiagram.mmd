@@ -1,11 +1,42 @@
 classDiagram
+    class Entity {
+        <<abstract>>
+        +tuple pos
+    }
+
+    class Agent {
+        -int id
+        -tuple currentPos
+        -tuple nextMove
+        -bool _evacuated
+        -list pathHistory
+        -Exit assignedExit
+        +bool isEvacuated
+        +updatePosition(newNode)
+    }
+
+    class Exit {
+        +int width
+        -int totalEvacuated
+        +evacuate(agent)
+    }
+
+    class Hazard {
+        -int riskRadius
+        -float intensity
+        +getAffectedNodes(graph) dict
+    }
+
+    class Obstacle {
+    }
+
     class SimulationEngine {
         -int currentTick
         -List~Agent~ agents
         -MetricsCollector collector
         -MovementArbitrator arbitrator
         +run()
-        +step() 
+        +step()
     }
 
     class GridManager {
@@ -17,15 +48,6 @@ classDiagram
         +isCellOccupied(node)
         +updateRiskMap(hazards)
         +addObstacle(pos)
-    }
-
-    class Agent {
-        -int id
-        -Node currentPos
-        -Node nextMove
-        -List~Node~ pathHistory
-        -Exit assignedExit
-        +updatePosition(newNode)
     }
 
     class IEvacuationAlgorithm {
@@ -57,6 +79,11 @@ classDiagram
     class MovementArbitrator {
         +resolveConflicts(requestedMoves)
     }
+
+    Entity <|-- Agent
+    Entity <|-- Exit
+    Entity <|-- Hazard
+    Entity <|-- Obstacle
 
     SimulationEngine --> GridManager : gerencia
     SimulationEngine --> IEvacuationAlgorithm : utiliza
