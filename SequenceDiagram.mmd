@@ -1,0 +1,23 @@
+sequenceDiagram
+    participant E as SimulationEngine
+    participant Alg as IEvacuationAlgorithm
+    participant Arb as MovementArbitrator
+    participant G as GridManager
+    participant M as MetricsCollector
+
+    loop Cada Segundo (Tick)
+        E->>Alg: computeNextMoves(grid, agents, hazards)
+        Alg-->>E: Lista de intenções (Agent -> TargetNode)
+        
+        E->>Arb: resolveConflicts(intentions)
+        Note over Arb: Aplica regras de prioridade<br/>e checa ocupação no Grid
+        Arb-->>E: Movimentos Autorizados
+        
+        loop Para cada movimento autorizado
+            E->>G: updateOccupancy(agent, oldPos, newPos)
+            E->>Agent: updatePosition(newPos)
+        end
+        
+        E->>M: recordState(tick, agents, grid)
+    end
+    E->>M: finalizeAndReport()

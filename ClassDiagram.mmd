@@ -1,0 +1,68 @@
+classDiagram
+    class SimulationEngine {
+        -int currentTick
+        -List~Agent~ agents
+        -MetricsCollector collector
+        -MovementArbitrator arbitrator
+        +run()
+        +step() 
+    }
+
+    class GridManager {
+        -nx.Graph graph
+        -int width
+        -int height
+        -Map~Node, Entity~ occupancyMap
+        +getNeighbors(node)
+        +isCellOccupied(node)
+        +updateRiskMap(hazards)
+        +addObstacle(pos)
+    }
+
+    class Agent {
+        -int id
+        -Node currentPos
+        -Node nextMove
+        -List~Node~ pathHistory
+        -Exit assignedExit
+        +updatePosition(newNode)
+    }
+
+    class IEvacuationAlgorithm {
+        <<interface>>
+        +computeNextMoves(grid, agents, exits, hazards)*
+    }
+
+    class BEMEAlgorithm {
+        +computeNextMoves()
+    }
+
+    class ECSSNAlgorithm {
+        +computeNextMoves()
+    }
+
+    class BellmanFordAlgorithm {
+        +computeNextMoves()
+    }
+
+    class MetricsCollector {
+        -data log
+        +recordState(tick, agents, grid)
+        +calculateTET()
+        +calculateMCE()
+        +calculateAPS()
+        +calculateAverageRisk()
+    }
+
+    class MovementArbitrator {
+        +resolveConflicts(requestedMoves)
+    }
+
+    SimulationEngine --> GridManager : gerencia
+    SimulationEngine --> IEvacuationAlgorithm : utiliza
+    SimulationEngine --> MetricsCollector : notifica
+    SimulationEngine --> MovementArbitrator : consulta
+    IEvacuationAlgorithm <|.. BEMEAlgorithm
+    IEvacuationAlgorithm <|.. ECSSNAlgorithm
+    IEvacuationAlgorithm <|.. BellmanFordAlgorithm
+    Agent "*" --o SimulationEngine
