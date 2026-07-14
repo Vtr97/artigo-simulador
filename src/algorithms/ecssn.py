@@ -1,0 +1,282 @@
+from __future__ import annotations
+
+import math
+from collections import deque
+
+import networkx as nx
+
+from core.grid_manager import GridManager
+from entities import Agent, Exit, Hazard
+
+from .base import IEvacuationAlgorithm
+
+
+class ECSSNAlgorithm(IEvacuationAlgorithm):
+    """Emergency Evacuation System for Clogging-Free and Shortest-Safe Path Navigation.
+
+    Implements the ECSSN algorithm (Jindal et al., 2022) using three steps per tick:
+      1. Dijkstra per exit (reversed graph, base_weight) for distance maps.
+      2. Multi-source BFS from hazards for safety-level maps.
+      3. Three-pass cascaded path planning (Algorithm 3 of the paper).
+
+    Safety is enforced via layers, not edge weights — keeping the distance map
+    pure (geometry only)
+    """
+
+    def __init__(self, num_safety_layers: int = 4) -> None:
+        self.num_safety_layers = num_safety_layers
+
+    # ------------------------------------------------------------------
+    # Step 1 — Distance maps
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _build_per_exit_maps(
+        grid: GridManager,
+        exits: list[Exit],
+    ) -> dict[Exit, dict[tuple[int, int], float]]:
+        """Runs Dijkstra from each exit on the reversed graph using base_weight.
+
+        Returns a per-exit dict {node: distance_to_that_exit}.
+        Nodes absent from a dict are unreachable from that exit (→ math.inf via .get).
+        Running Dijkstra per exit (instead of multi-source) serves double duty:
+        path planning AND assigned_exit derivation without extra computation.
+        """
+        reversed_graph = grid.graph.reverse(copy=True)
+        per_exit_dist: dict[Exit, dict[tuple[int, int], float]] = {}
+
+        for exit_ in exits:
+            if exit_.pos not in reversed_graph:
+                continue
+            lengths = nx.single_source_dijkstra_path_length(
+                reversed_graph, exit_.pos, weight="base_weight"
+            )
+            per_exit_dist[exit_] = dict(lengths)
+
+        return per_exit_dist
+
+    # ------------------------------------------------------------------
+    # Step 2 — Safety-level map
+    # ------------------------------------------------------------------
+
+    def _build_safety_level_map(
+        self,
+        grid: GridManager,
+        hazards: list[Hazard],
+    ) -> dict[tuple[int, int], float]:
+        """Builds safety-level map via multi-source BFS from all hazard nodes.
+
+        Level 0 = hazard node.
+        Level k = k hops from the nearest hazard (BFS hop count).
+        Nodes beyond num_safety_layers OR unreachable from any hazard are NOT
+        inserted in the dict — callers treat missing nodes as level math.inf (safe).
+        """
+        safety_level: dict[tuple[int, int], float] = {}
+        queue: deque[tuple[tuple[int, int], int]] = deque()
+        visited: set[tuple[int, int]] = set()
+
+        for hazard in hazards:
+            if hazard.pos not in grid.graph:
+                continue
+            if hazard.pos not in visited:
+                visited.add(hazard.pos)
+                safety_level[hazard.pos] = 0
+                queue.append((hazard.pos, 0))
+
+        while queue:
+            node, level = queue.popleft()
+            if level < self.num_safety_layers:
+                for neighbor in grid.graph.successors(node):
+                    if neighbor not in visited:
+                        visited.add(neighbor)
+                        safety_level[neighbor] = level + 1
+                        queue.append((neighbor, level + 1))
+
+        return safety_level
+
+    # ------------------------------------------------------------------
+    # Step 3a — Crowd per safety layer
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _build_safety_layer_crowd(
+        agents: list[Agent],
+        safety_level_map: dict[tuple[int, int], float],
+    ) -> dict[float, int]:
+        """Counts active agents per safety layer.
+
+        Agents at nodes absent from safety_level_map are at level math.inf (safe zone).
+        Returns {level: agent_count}.
+        """
+        crowd: dict[float, int] = {}
+        for agent in agents:
+            level = safety_level_map.get(agent.current_pos, math.inf)
+            crowd[level] = crowd.get(level, 0) + 1
+        return crowd
+
+    # ------------------------------------------------------------------
+    # Step 3b — Neighbor selection with pluggable constraints
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _best_neighbor(
+        neighbors: list[tuple[int, int]],
+        min_dist: float,
+        distance_map: dict[tuple[int, int], float],
+        safety_level_map: dict[tuple[int, int], float],
+        crowd_per_level: dict[float, int],
+        current_level: float,
+        *,
+        require_safety: bool,
+        require_crowd: bool,
+    ) -> tuple[int, int] | None:
+        """Returns the neighbor with the minimum distance to the nearest exit
+        that satisfies the active constraints.
+
+        require_safety: neighbor's safety level must be > 1
+                        (excludes hazard nodes and their immediate adjacents).
+        require_crowd:  crowd at neighbor's safety layer must be ≤ crowd at
+                        current node's safety layer (prevents piling into crowded bands).
+
+        Returns None if no neighbor satisfies all active constraints.
+        """
+        best: tuple[int, int] | None = None
+        best_dist = min_dist
+        current_crowd = crowd_per_level.get(current_level, 0)
+
+        for neighbor in neighbors:
+            neighbor_dist = distance_map.get(neighbor, math.inf)
+            if neighbor_dist >= best_dist:
+                continue
+
+            neighbor_level = safety_level_map.get(neighbor, math.inf)
+
+            if require_safety and neighbor_level <= 1:
+                continue
+
+            if require_crowd and crowd_per_level.get(neighbor_level, 0) > current_crowd:
+                continue
+
+            best_dist = neighbor_dist
+            best = neighbor
+
+        return best
+
+    # ------------------------------------------------------------------
+    # Step 3c — Algorithm 3: three-pass cascaded path planning
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _find_next_move(
+        current: tuple[int, int],
+        neighbors: list[tuple[int, int]],
+        distance_map: dict[tuple[int, int], float],
+        safety_level_map: dict[tuple[int, int], float],
+        crowd_per_level: dict[float, int],
+    ) -> tuple[int, int]:
+        """Implements Algorithm 3 of Jindal et al. (2022).
+
+        Applies three passes in cascade, relaxing one constraint per pass:
+          Pass 1 (full):        safety > 1  AND  crowd-balanced
+          Pass 2 (relax crowd): safety > 1
+          Pass 3 (fallback):    only progress toward exit (any neighbor closer)
+
+        Returns current position if all passes fail (agent is blocked this tick).
+        """
+        current_dist = distance_map.get(current, math.inf)
+        current_level = safety_level_map.get(current, math.inf)
+
+        shared: dict = dict(
+            neighbors=neighbors,
+            min_dist=current_dist,
+            distance_map=distance_map,
+            safety_level_map=safety_level_map,
+            crowd_per_level=crowd_per_level,
+            current_level=current_level,
+        )
+
+        result = ECSSNAlgorithm._best_neighbor(**shared, require_safety=True, require_crowd=True)
+        if result is not None:
+            return result
+
+        result = ECSSNAlgorithm._best_neighbor(**shared, require_safety=True, require_crowd=False)
+        if result is not None:
+            return result
+
+        result = ECSSNAlgorithm._best_neighbor(**shared, require_safety=False, require_crowd=False)
+        if result is not None:
+            return result
+
+        return current
+
+    # ------------------------------------------------------------------
+    # Public interface
+    # ------------------------------------------------------------------
+
+    def compute_next_moves(
+        self,
+        grid: GridManager,
+        agents: list[Agent],
+        exits: list[Exit],
+        hazards: list[Hazard],
+    ) -> dict[Agent, tuple[int, int]]:
+        requested_moves: dict[Agent, tuple[int, int]] = {}
+
+        if not exits:
+            for agent in agents:
+                if not agent.is_evacuated:
+                    requested_moves[agent] = agent.current_pos
+            return requested_moves
+
+        # --- Step 1: distance maps via Dijkstra per exit ---
+        per_exit_dist = self._build_per_exit_maps(grid, exits)
+
+        # Combine into a single map: node → distance to nearest exit.
+        distance_map: dict[tuple[int, int], float] = {
+            node: min(
+                (per_exit_dist[e].get(node, math.inf) for e in per_exit_dist),
+                default=math.inf,
+            )
+            for node in grid.graph.nodes
+        }
+
+        # --- Step 2: safety-level map via MBFS ---
+        safety_level_map = self._build_safety_level_map(grid, hazards)
+
+        # --- Step 3: crowd per safety layer (snapshot of current state) ---
+        active_agents = [a for a in agents if not a.is_evacuated]
+        crowd_per_level = self._build_safety_layer_crowd(active_agents, safety_level_map)
+
+        exit_positions = {e.pos for e in exits}
+
+        for agent in active_agents:
+            current_pos = agent.current_pos
+
+            if current_pos not in grid.graph:
+                requested_moves[agent] = current_pos
+                continue
+
+            # Assign nearest exit for metrics (argmin over per_exit_dist).
+            best_exit: Exit | None = None
+            best_dist = math.inf
+            for exit_, dist_map in per_exit_dist.items():
+                d = dist_map.get(current_pos, math.inf)
+                if d < best_dist:
+                    best_dist = d
+                    best_exit = exit_
+            agent.assigned_exit = best_exit
+
+            # Exclude occupied non-exit cells to prevent swap collisions.
+            neighbors = [
+                n for n in grid.get_neighbors(current_pos)
+                if not grid.is_cell_occupied(n) or n in exit_positions
+            ]
+            requested_moves[agent] = self._find_next_move(
+                current=current_pos,
+                neighbors=neighbors,
+                distance_map=distance_map,
+                safety_level_map=safety_level_map,
+                crowd_per_level=crowd_per_level,
+            )
+
+        return requested_moves
