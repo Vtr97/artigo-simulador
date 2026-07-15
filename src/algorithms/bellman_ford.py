@@ -40,7 +40,7 @@ class BellmanFordAlgorithm(IEvacuationAlgorithm):
             for u, v, data in graph.edges(data=True):
                 if dist[u] == math.inf:
                     continue
-                weight = float(data.get("weight", 1.0))
+                weight = float(data.get("base_weight", 1.0))
                 if dist[u] + weight < dist[v]:
                     dist[v] = dist[u] + weight
                     pred[v] = u
@@ -52,7 +52,7 @@ class BellmanFordAlgorithm(IEvacuationAlgorithm):
         for u, v, data in graph.edges(data=True):
             if dist[u] == math.inf:
                 continue
-            weight = float(data.get("weight", 1.0))
+            weight = float(data.get("base_weight", 1.0))
             if dist[u] + weight < dist[v]:
                 raise ValueError("Negative-weight cycle detected in graph")
 
@@ -111,7 +111,9 @@ class BellmanFordAlgorithm(IEvacuationAlgorithm):
         node: tuple[int, int],
         target_exit: Exit,
     ) -> bool:
-        return grid.is_cell_occupied(node) and node != target_exit.pos
+        if node == target_exit.pos:
+            return False
+        return isinstance(grid.occupancyMap.get(node), Agent)
 
     def _choose_alternative_without_backtracking(
         self,
