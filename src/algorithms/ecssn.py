@@ -25,6 +25,11 @@ class ECSSNAlgorithm(IEvacuationAlgorithm):
 
     def __init__(self, num_safety_layers: int = 4) -> None:
         self.num_safety_layers = num_safety_layers
+        # All three caches are static: base_weight geometry and hazard positions
+        # never change once the simulation starts.
+        self._cached_per_exit_dist: dict[Exit, dict[tuple[int, int], float]] | None = None
+        self._cached_distance_map: dict[tuple[int, int], float] | None = None
+        self._cached_safety_level_map: dict[tuple[int, int], float] | None = None
 
     # ------------------------------------------------------------------
     # Step 1 — Distance maps
@@ -100,17 +105,22 @@ class ECSSNAlgorithm(IEvacuationAlgorithm):
 
     @staticmethod
     def _build_safety_layer_crowd(
-        agents: list[Agent],
+        grid: GridManager,
         safety_level_map: dict[tuple[int, int], float],
     ) -> dict[float, int]:
-        """Counts active agents per safety layer.
+        """Counts active agents per safety layer by iterating over all N grid cells.
 
-        Agents at nodes absent from safety_level_map are at level math.inf (safe zone).
+        Follows the paper's O(N) approach (Theorem 3): iterates the full node set
+        (size N) and checks occupancy per cell via a O(1) dict lookup. Cost is
+        O(N) regardless of agent count, matching the paper's complexity claim.
         Returns {level: agent_count}.
         """
         crowd: dict[float, int] = {}
-        for agent in agents:
-            level = safety_level_map.get(agent.current_pos, math.inf)
+        for node in grid.graph.nodes:
+            entity = grid.occupancyMap.get(node)
+            if entity is None or not isinstance(entity, Agent) or entity.is_evacuated:
+                continue
+            level = safety_level_map.get(node, math.inf)
             crowd[level] = crowd.get(level, 0) + 1
         return crowd
 
@@ -229,23 +239,29 @@ class ECSSNAlgorithm(IEvacuationAlgorithm):
             return requested_moves
 
         # --- Step 1: distance maps via Dijkstra per exit ---
-        per_exit_dist = self._build_per_exit_maps(grid, exits)
-
-        # Combine into a single map: node → distance to nearest exit.
-        distance_map: dict[tuple[int, int], float] = {
-            node: min(
-                (per_exit_dist[e].get(node, math.inf) for e in per_exit_dist),
-                default=math.inf,
-            )
-            for node in grid.graph.nodes
-        }
+        # Cached: base_weight is static geometry, never changes between ticks.
+        if self._cached_per_exit_dist is None:
+            self._cached_per_exit_dist = self._build_per_exit_maps(grid, exits)
+            self._cached_distance_map = {
+                node: min(
+                    (self._cached_per_exit_dist[e].get(node, math.inf) for e in self._cached_per_exit_dist),
+                    default=math.inf,
+                )
+                for node in grid.graph.nodes
+            }
+        per_exit_dist = self._cached_per_exit_dist
+        distance_map = self._cached_distance_map
 
         # --- Step 2: safety-level map via MBFS ---
-        safety_level_map = self._build_safety_level_map(grid, hazards)
+        # Cached: hazard positions are static (static risk mode).
+        if self._cached_safety_level_map is None:
+            self._cached_safety_level_map = self._build_safety_level_map(grid, hazards)
+        safety_level_map = self._cached_safety_level_map
 
         # --- Step 3: crowd per safety layer (snapshot of current state) ---
+        # O(N): iterates all grid nodes, not agents — matches paper's Theorem 3.
         active_agents = [a for a in agents if not a.is_evacuated]
-        crowd_per_level = self._build_safety_layer_crowd(active_agents, safety_level_map)
+        crowd_per_level = self._build_safety_layer_crowd(grid, safety_level_map)
 
         exit_positions = {e.pos for e in exits}
 
