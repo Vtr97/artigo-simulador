@@ -282,7 +282,7 @@ class TestCalculateAverageRisk:
 
         collector = MetricsCollector(agents=[agent], exits=[exit_], grid=grid)
 
-        # risk = intensity / distance = 10.0 / 1.0 = 10.0
+        # risk = intensity / distance³ = 10.0 / 1.0³ = 10.0
         agent.path_history = [(0, 1)]
 
         assert collector.calculate_average_risk([hazard]) == pytest.approx(10.0)

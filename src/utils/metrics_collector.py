@@ -149,7 +149,7 @@ class MetricsCollector:
                 if hops > 0 and node in nodes:
                     d = math.dist(node, hazard.pos)
                     if d > 0:
-                        risk_map[node] += hazard.intensity / d
+                        risk_map[node] += hazard.intensity / (d ** 3)
 
                 if hops >= hazard.risk_radius:
                     continue
