@@ -11,6 +11,12 @@ from .base import IEvacuationAlgorithm
 
 
 class BellmanFordAlgorithm(IEvacuationAlgorithm):
+    def __init__(self) -> None:
+        # Distance and predecessor maps are computed once on the first tick and
+        # reused for the entire simulation, since the risk map is static.
+        self._cached_dist: dict[Exit, dict[tuple[int, int], float]] | None = None
+        self._cached_pred: dict[Exit, dict[tuple[int, int], tuple[int, int] | None]] | None = None
+
     @staticmethod
     def _run_bellman_ford(
         graph: nx.DiGraph,
@@ -185,7 +191,11 @@ class BellmanFordAlgorithm(IEvacuationAlgorithm):
                 requested_moves[agent] = agent.current_pos
             return requested_moves
 
-        per_exit_dist, per_exit_pred = self._build_per_exit_maps(grid, exits)
+        if self._cached_dist is None:
+            self._cached_dist, self._cached_pred = self._build_per_exit_maps(grid, exits)
+
+        per_exit_dist = self._cached_dist
+        per_exit_pred = self._cached_pred
 
         for agent in agents:
             if agent.is_evacuated:
