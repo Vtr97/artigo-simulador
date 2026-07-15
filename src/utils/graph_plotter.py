@@ -9,8 +9,6 @@ import matplotlib.patches as mpatches
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
 
-import pygraphviz as pgv
-
 if TYPE_CHECKING:
     from config.schema import ScenarioConfig
     from entities import Agent, Exit, Hazard, Obstacle
@@ -26,6 +24,7 @@ _COLOR_AGENT = "#4A90D9"
 _COLOR_EXIT = "#27AE60"
 _COLOR_HAZARD = "#E74C3C"
 _COLOR_OBSTACLE = "#555555"
+_RISK_ALPHA     = 0.40
 
 
 def _color_for_distance(d: int, risk_radius: int) -> str:
@@ -74,143 +73,120 @@ def _hazard_zone(
 
 
 # ---------------------------------------------------------------------------
-# Legend helper
+# Matplotlib helpers — shared
 # ---------------------------------------------------------------------------
 
 
-def _add_legend(
-    A: pgv.AGraph,
-    width: int,
-    height: int,
-    scale: float,
-    node_size: float,
+def _cy(grid_y: int, H: int) -> float:
+    """Convert grid y-coordinate to matplotlib y (inverts so row 0 is at the top)."""
+    return float(H - 1 - grid_y)
+
+
+def _draw_base_grid(
+    ax: plt.Axes,
+    config: ScenarioConfig,
+    exits: list[Exit],
+    hazards: list[Hazard],
+    obstacles: list[Obstacle],
 ) -> None:
-    """Adds a small legend column to the right of the grid."""
-    legend_items = [
-        ("leg_agent",    _COLOR_AGENT,    "circle",       "0",   "Agent"),
-        ("leg_exit",     _COLOR_EXIT,     "diamond",      "0.5", "Exit"),
-        ("leg_hazard",   _COLOR_HAZARD,   "doublecircle", "0.5", "Hazard"),
-        ("leg_obstacle", _COLOR_OBSTACLE, "square",       "0",   "Obstacle"),
-        ("leg_zone",     "#FF8000",       "square",       "0",   "Risk Zone"),
-    ]
+    """Draw hazard zones, obstacles, exits (diamonds), hazard centres (double-circle),
+    and grid lines onto *ax*.  Configures axis limits, aspect, and hides ticks."""
+    W, H = config.grid_width, config.grid_height
+    obstacle_positions = {o.pos for o in obstacles}
 
-    n = len(legend_items)
-    legend_x = (width - 1) * scale + 1.2          # right margin
-    label_x  = legend_x + node_size * 0.5 + 0.12  # label offset
-
-    y_start = (height - 1) * scale
-    y_step  = y_start / max(n - 1, 1)
-
-    for i, (name, color, shape, penwidth, label) in enumerate(legend_items):
-        y_pos = y_start - i * y_step
-        pos_str = f"{legend_x:.4f},{y_pos:.4f}!"
-
-        A.add_node(
-            name,
-            pos=pos_str,
-            fillcolor=color,
-            shape=shape,
-            style="filled",
-            fixedsize="true",
-            width=str(round(node_size, 4)),
-            height=str(round(node_size, 4)),
-            label="",
-            penwidth=penwidth,
+    # ── 1. Hazard zones ───────────────────────────────────────────────────
+    zone = _hazard_zone(hazards, W, H, obstacle_positions)
+    for (x, y), hex_color in zone.items():
+        ax.add_patch(
+            mpatches.Rectangle((x, _cy(y, H)), 1, 1, color=hex_color, alpha=_RISK_ALPHA, zorder=1)
         )
 
-        lbl_name = f"{name}_lbl"
-        A.add_node(
-            lbl_name,
-            pos=f"{label_x:.4f},{y_pos:.4f}!",
-            shape="plaintext",
-            label=label,
-            fontsize="9",
-            fontname="Helvetica",
-            style="",
-            fixedsize="false",
-            width="0.001",
-            height="0.001",
-        )
+    # ── 2. Obstacles ──────────────────────────────────────────────────
+    for obs in obstacles:
+        x, y = obs.pos
+        ax.add_patch(mpatches.Rectangle((x, _cy(y, H)), 1, 1, color=_COLOR_OBSTACLE, zorder=2))
+
+    # ── 3. Exits (diamond polygon) ──────────────────────────────────
+    for exit_ in exits:
+        x, y = exit_.pos
+        ecx, ecy = x + 0.5, _cy(y, H) + 0.5
+        half = 0.42
+        ax.add_patch(mpatches.Polygon(
+            [(ecx, ecy + half), (ecx + half, ecy), (ecx, ecy - half), (ecx - half, ecy)],
+            closed=True, facecolor=_COLOR_EXIT, linewidth=0, zorder=3,
+        ))
+
+    # ── 4. Hazard centres (double-circle) ────────────────────────────
+    for hazard in hazards:
+        x, y = hazard.pos
+        hcx, hcy = x + 0.5, _cy(y, H) + 0.5
+        ax.add_patch(mpatches.Circle((hcx, hcy), 0.42, color=_COLOR_HAZARD, linewidth=0, zorder=4))
+        ax.add_patch(mpatches.Circle((hcx, hcy), 0.32, color="#FAFAFA",     linewidth=0, zorder=5))
+        ax.add_patch(mpatches.Circle((hcx, hcy), 0.23, color=_COLOR_HAZARD, linewidth=0, zorder=6))
+
+    # ── 5. Grid lines ─────────────────────────────────────────────────
+    for xi in range(W + 1):
+        ax.axvline(xi, color="#D0D0D0", linewidth=0.25, zorder=0)
+    for yi in range(H + 1):
+        ax.axhline(yi, color="#D0D0D0", linewidth=0.25, zorder=0)
+
+    ax.set_xlim(0, W)
+    ax.set_ylim(0, H)
+    ax.set_aspect("equal")
+    ax.axis("off")
 
 
-# ---------------------------------------------------------------------------
-# Core AGraph builder
-# ---------------------------------------------------------------------------
-
-
-def _build_agraph(
+def _make_initial_figure(
     config: ScenarioConfig,
     agents: list[Agent],
     exits: list[Exit],
     hazards: list[Hazard],
     obstacles: list[Obstacle],
-) -> pgv.AGraph:
+) -> plt.Figure:
+    """Build a matplotlib Figure showing the scenario's initial state."""
     W, H = config.grid_width, config.grid_height
+    scale_in = 10.0 / max(W, H)
 
-    # Scale so the longest axis is ~10 inches
-    scale     = 10.0 / max(W, H)
-    node_size = round(scale * 0.85, 4)
+    fig, ax = plt.subplots(figsize=(W * scale_in + 2.5, H * scale_in + 0.8))
+    ax.set_facecolor("#FAFAFA")
 
-    A = pgv.AGraph(strict=True, directed=False)
-    A.graph_attr.update({
-        "layout":   "neato",
-        "bgcolor":  "white",
-        "label":    f"{config.scenario_id}  —  {config.description}",
-        "labelloc": "t",
-        "fontsize": "14",
-        "fontname": "Helvetica",
-    })
-    A.node_attr.update({
-        "shape":     "square",
-        "style":     "filled",
-        "fixedsize": "true",
-        "width":     str(node_size),
-        "height":    str(node_size),
-        "label":     "",
-        "penwidth":  "0",
-    })
-    A.edge_attr.update({"style": "invis"})
+    _draw_base_grid(ax, config, exits, hazards, obstacles)
 
-    def _pos(x: int, y: int) -> str:
-        return f"{x * scale:.4f},{(H - 1 - y) * scale:.4f}!"
-
-    def _add(x: int, y: int, **attrs: object) -> None:
-        A.add_node(f"{x}_{y}", pos=_pos(x, y), **attrs)
-
-    # Invisible corner nodes to pin the full grid bounding box
-    for cx, cy in [(0, 0), (0, H - 1), (W - 1, 0), (W - 1, H - 1)]:
-        _add(cx, cy, style="invis", shape="point", width="0.001", height="0.001")
-
-    obstacle_positions = {o.pos for o in obstacles}
-
-    # 1 — Hazard zone (lowest priority)
-    zone = _hazard_zone(hazards, W, H, obstacle_positions)
-    for (x, y), color in zone.items():
-        _add(x, y, fillcolor=color, shape="square", penwidth="0")
-
-    # 2 — Agents
+    # ── Agents (filled circles) ──────────────────────────────────────
     for agent in agents:
         x, y = agent.current_pos
-        _add(x, y, fillcolor=_COLOR_AGENT, shape="circle", penwidth="0")
+        ax.add_patch(
+            mpatches.Circle(
+                (x + 0.5, _cy(y, H) + 0.5), 0.35, color=_COLOR_AGENT, linewidth=0, zorder=3,
+            )
+        )
 
-    # 3 — Obstacles
-    for obs in obstacles:
-        x, y = obs.pos
-        _add(x, y, fillcolor=_COLOR_OBSTACLE, shape="square", penwidth="0")
+    # ── Title ─────────────────────────────────────────────────────────
+    title = config.scenario_id
+    if config.description:
+        title += f"\n{config.description}"
+    ax.set_title(title, fontsize=11, pad=6)
 
-    # 4 — Hazard centres
-    for hazard in hazards:
-        x, y = hazard.pos
-        _add(x, y, fillcolor=_COLOR_HAZARD, shape="doublecircle", penwidth="0.5")
+    # ── Legend ─────────────────────────────────────────────────────
+    legend_elements = [
+        Line2D([0], [0], marker="o", color="w", markerfacecolor=_COLOR_AGENT,
+               markersize=8, label="Agent"),
+        mpatches.Patch(color=_COLOR_EXIT, label="Exit"),
+        mpatches.Patch(color=_COLOR_HAZARD, label="Hazard"),
+        mpatches.Patch(color=_COLOR_OBSTACLE, label="Obstacle"),
+        mpatches.Patch(facecolor="#FF8000", alpha=_RISK_ALPHA, label="Risk Zone"),
+    ]
+    ax.legend(
+        handles=legend_elements,
+        loc="upper left",
+        bbox_to_anchor=(1.01, 1.0),
+        borderaxespad=0,
+        fontsize=8,
+        framealpha=0.9,
+    )
 
-    # 5 — Exits (highest priority)
-    for exit_ in exits:
-        x, y = exit_.pos
-        _add(x, y, fillcolor=_COLOR_EXIT, shape="diamond", penwidth="0.5")
-
-    _add_legend(A, W, H, scale, node_size)
-
-    return A
+    fig.tight_layout()
+    return fig
 
 
 # ---------------------------------------------------------------------------
@@ -228,13 +204,14 @@ def generate_initial_image(
     config = load_scenario(scenario_path)
     _, agents, exits, hazards, obstacles = build_simulation(config)
 
-    agraph = _build_agraph(config, agents, exits, hazards, obstacles)
+    fig = _make_initial_figure(config, agents, exits, hazards, obstacles)
 
     out_dir = Path(output_dir) if output_dir else _DEFAULT_OUTPUT_DIR
     out_dir.mkdir(parents=True, exist_ok=True)
 
     out_path = out_dir / f"{config.scenario_id}.png"
-    agraph.draw(str(out_path), prog="neato", args="-n -Gdpi=150")
+    fig.savefig(str(out_path), dpi=150, bbox_inches="tight", facecolor="white")
+    plt.close(fig)
     print(f"  Saved: {out_path}")
     return out_path
 
@@ -261,10 +238,8 @@ def generate_all(
 
 
 # ---------------------------------------------------------------------------
-# Matplotlib — agent path visualisation (post-simulation)
+# Path-visualisation figure
 # ---------------------------------------------------------------------------
-
-_RISK_ALPHA = 0.40
 
 
 def _agent_color(index: int) -> tuple:
@@ -281,44 +256,16 @@ def _make_path_figure(
     obstacles: list[Obstacle],
     algorithm_name: str,
 ) -> plt.Figure:
-    """Build and return a matplotlib Figure showing each agent's evacuation path."""
+    """Build a matplotlib Figure showing each agent's evacuation path."""
     W, H = config.grid_width, config.grid_height
-    scale_in = 10.0 / max(W, H)  # inches per cell so the longest axis ≈ 10 in
+    scale_in = 10.0 / max(W, H)
 
     fig, ax = plt.subplots(figsize=(W * scale_in + 2.5, H * scale_in + 0.8))
     ax.set_facecolor("#FAFAFA")
 
-    def _cy(y: int) -> float:
-        """Grid y → matplotlib y (inverts axis so row 0 appears at the top)."""
-        return float(H - 1 - y)
+    _draw_base_grid(ax, config, exits, hazards, obstacles)
 
-    obstacle_positions = {o.pos for o in obstacles}
-
-    # ── 1. Hazard zones (semi-transparent) ────────────────────────────────
-    zone = _hazard_zone(hazards, W, H, obstacle_positions)
-    for (x, y), hex_color in zone.items():
-        ax.add_patch(
-            mpatches.Rectangle((x, _cy(y)), 1, 1, color=hex_color, alpha=_RISK_ALPHA, zorder=1)
-        )
-
-    # ── 2. Obstacles ──────────────────────────────────────────────────────
-    for obs in obstacles:
-        x, y = obs.pos
-        ax.add_patch(mpatches.Rectangle((x, _cy(y)), 1, 1, color=_COLOR_OBSTACLE, zorder=2))
-
-    # ── 3. Exits ──────────────────────────────────────────────────────────
-    for exit_ in exits:
-        x, y = exit_.pos
-        ax.add_patch(mpatches.Rectangle((x, _cy(y)), 1, 1, color=_COLOR_EXIT, zorder=2))
-
-    # ── 4. Hazard centres ─────────────────────────────────────────────────
-    for hazard in hazards:
-        x, y = hazard.pos
-        ax.add_patch(
-            mpatches.Circle((x + 0.5, _cy(y) + 0.5), 0.35, color=_COLOR_HAZARD, zorder=4)
-        )
-
-    # ── 5. Agent paths ────────────────────────────────────────────────────
+    # ── Agent paths ──────────────────────────────────────────────────
     for i, agent in enumerate(agents):
         color = _agent_color(i)
         path = agent.path_history
@@ -326,36 +273,23 @@ def _make_path_figure(
             continue
 
         xs = [p[0] + 0.5 for p in path]
-        ys = [_cy(p[1]) + 0.5 for p in path]
+        ys = [_cy(p[1], H) + 0.5 for p in path]
 
         ax.plot(xs, ys, color=color, linewidth=1.4, alpha=0.85, zorder=3,
                 solid_capstyle="round")
-        # Start: filled circle with white edge
         ax.plot(xs[0], ys[0], "o", color=color, markersize=5,
                 markeredgecolor="white", markeredgewidth=0.6, zorder=5)
-        # End: star (evacuated) or × (not evacuated)
         end_marker, end_ms = ("*", 9) if agent.is_evacuated else ("X", 7)
         ax.plot(xs[-1], ys[-1], end_marker, color=color, markersize=end_ms,
                 markeredgecolor="white", markeredgewidth=0.5, zorder=6)
 
-    # ── 6. Grid lines (subtle) ────────────────────────────────────────────
-    for xi in range(W + 1):
-        ax.axvline(xi, color="#D0D0D0", linewidth=0.25, zorder=0)
-    for yi in range(H + 1):
-        ax.axhline(yi, color="#D0D0D0", linewidth=0.25, zorder=0)
-
-    ax.set_xlim(0, W)
-    ax.set_ylim(0, H)
-    ax.set_aspect("equal")
-    ax.axis("off")
-
-    # ── 7. Title ──────────────────────────────────────────────────────────
+    # ── Title ──────────────────────────────────────────────────────
     title = f"{config.scenario_id}  —  {algorithm_name}"
     if config.description:
         title += f"\n{config.description}"
     ax.set_title(title, fontsize=11, pad=6)
 
-    # ── 8. Legend ─────────────────────────────────────────────────────────
+    # ── Legend ──────────────────────────────────────────────────────
     legend_elements = [
         mpatches.Patch(color=_COLOR_EXIT, label="Exit"),
         mpatches.Patch(color=_COLOR_HAZARD, label="Hazard"),

@@ -121,7 +121,7 @@ def _build_parser() -> argparse.ArgumentParser:
     # -- plot-initial --
     pi_p = sub.add_parser(
         "plot-initial",
-        help="Gera imagens da situação inicial de cenário(s) usando PyGraphviz.",
+        help="Gera imagens da situação inicial de cenário(s).",
     )
     pi_p.add_argument(
         "target",
