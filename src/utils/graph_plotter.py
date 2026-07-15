@@ -3,6 +3,12 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import matplotlib
+matplotlib.use("Agg")  # headless backend
+import matplotlib.patches as mpatches
+import matplotlib.pyplot as plt
+from matplotlib.lines import Line2D
+
 import pygraphviz as pgv
 
 if TYPE_CHECKING:
@@ -10,6 +16,7 @@ if TYPE_CHECKING:
     from entities import Agent, Exit, Hazard, Obstacle
 
 _DEFAULT_OUTPUT_DIR = Path(__file__).parent.parent / "results" / "plots" / "initial"
+_DEFAULT_PATHS_OUTPUT_DIR = Path(__file__).parent.parent / "results" / "plots" / "paths"
 
 # ---------------------------------------------------------------------------
 # Colour helpers
@@ -251,3 +258,148 @@ def generate_all(
             print(f"  [WARN] {yaml_file.name}: {exc}")
 
     return paths
+
+
+# ---------------------------------------------------------------------------
+# Matplotlib — agent path visualisation (post-simulation)
+# ---------------------------------------------------------------------------
+
+_RISK_ALPHA = 0.40
+
+
+def _agent_color(index: int) -> tuple:
+    """Returns a distinct RGBA colour for agent *index*, cycling the tab20 palette."""
+    palette = matplotlib.colormaps["tab20"].colors  # 20 RGBA tuples (values 0–1)
+    return palette[index % len(palette)]
+
+
+def _make_path_figure(
+    config: ScenarioConfig,
+    agents: list[Agent],
+    exits: list[Exit],
+    hazards: list[Hazard],
+    obstacles: list[Obstacle],
+    algorithm_name: str,
+) -> plt.Figure:
+    """Build and return a matplotlib Figure showing each agent's evacuation path."""
+    W, H = config.grid_width, config.grid_height
+    scale_in = 10.0 / max(W, H)  # inches per cell so the longest axis ≈ 10 in
+
+    fig, ax = plt.subplots(figsize=(W * scale_in + 2.5, H * scale_in + 0.8))
+    ax.set_facecolor("#FAFAFA")
+
+    def _cy(y: int) -> float:
+        """Grid y → matplotlib y (inverts axis so row 0 appears at the top)."""
+        return float(H - 1 - y)
+
+    obstacle_positions = {o.pos for o in obstacles}
+
+    # ── 1. Hazard zones (semi-transparent) ────────────────────────────────
+    zone = _hazard_zone(hazards, W, H, obstacle_positions)
+    for (x, y), hex_color in zone.items():
+        ax.add_patch(
+            mpatches.Rectangle((x, _cy(y)), 1, 1, color=hex_color, alpha=_RISK_ALPHA, zorder=1)
+        )
+
+    # ── 2. Obstacles ──────────────────────────────────────────────────────
+    for obs in obstacles:
+        x, y = obs.pos
+        ax.add_patch(mpatches.Rectangle((x, _cy(y)), 1, 1, color=_COLOR_OBSTACLE, zorder=2))
+
+    # ── 3. Exits ──────────────────────────────────────────────────────────
+    for exit_ in exits:
+        x, y = exit_.pos
+        ax.add_patch(mpatches.Rectangle((x, _cy(y)), 1, 1, color=_COLOR_EXIT, zorder=2))
+
+    # ── 4. Hazard centres ─────────────────────────────────────────────────
+    for hazard in hazards:
+        x, y = hazard.pos
+        ax.add_patch(
+            mpatches.Circle((x + 0.5, _cy(y) + 0.5), 0.35, color=_COLOR_HAZARD, zorder=4)
+        )
+
+    # ── 5. Agent paths ────────────────────────────────────────────────────
+    for i, agent in enumerate(agents):
+        color = _agent_color(i)
+        path = agent.path_history
+        if not path:
+            continue
+
+        xs = [p[0] + 0.5 for p in path]
+        ys = [_cy(p[1]) + 0.5 for p in path]
+
+        ax.plot(xs, ys, color=color, linewidth=1.4, alpha=0.85, zorder=3,
+                solid_capstyle="round")
+        # Start: filled circle with white edge
+        ax.plot(xs[0], ys[0], "o", color=color, markersize=5,
+                markeredgecolor="white", markeredgewidth=0.6, zorder=5)
+        # End: star (evacuated) or × (not evacuated)
+        end_marker, end_ms = ("*", 9) if agent.is_evacuated else ("X", 7)
+        ax.plot(xs[-1], ys[-1], end_marker, color=color, markersize=end_ms,
+                markeredgecolor="white", markeredgewidth=0.5, zorder=6)
+
+    # ── 6. Grid lines (subtle) ────────────────────────────────────────────
+    for xi in range(W + 1):
+        ax.axvline(xi, color="#D0D0D0", linewidth=0.25, zorder=0)
+    for yi in range(H + 1):
+        ax.axhline(yi, color="#D0D0D0", linewidth=0.25, zorder=0)
+
+    ax.set_xlim(0, W)
+    ax.set_ylim(0, H)
+    ax.set_aspect("equal")
+    ax.axis("off")
+
+    # ── 7. Title ──────────────────────────────────────────────────────────
+    title = f"{config.scenario_id}  —  {algorithm_name}"
+    if config.description:
+        title += f"\n{config.description}"
+    ax.set_title(title, fontsize=11, pad=6)
+
+    # ── 8. Legend ─────────────────────────────────────────────────────────
+    legend_elements = [
+        mpatches.Patch(color=_COLOR_EXIT, label="Exit"),
+        mpatches.Patch(color=_COLOR_HAZARD, label="Hazard"),
+        mpatches.Patch(color=_COLOR_OBSTACLE, label="Obstacle"),
+        mpatches.Patch(facecolor="#FF8000", alpha=_RISK_ALPHA, label="Risk Zone"),
+        Line2D([0], [0], color="gray", linewidth=1.4, label="Agent Path"),
+        Line2D([0], [0], marker="o", color="w", markerfacecolor="gray",
+               markersize=5, label="Start"),
+        Line2D([0], [0], marker="*", color="w", markerfacecolor="gray",
+               markersize=9, label="Evacuated"),
+        Line2D([0], [0], marker="X", color="w", markerfacecolor="gray",
+               markersize=7, label="Not Evacuated"),
+    ]
+    ax.legend(
+        handles=legend_elements,
+        loc="upper left",
+        bbox_to_anchor=(1.01, 1.0),
+        borderaxespad=0,
+        fontsize=8,
+        framealpha=0.9,
+    )
+
+    fig.tight_layout()
+    return fig
+
+
+def generate_path_image(
+    config: ScenarioConfig,
+    agents: list[Agent],
+    exits: list[Exit],
+    hazards: list[Hazard],
+    obstacles: list[Obstacle],
+    algorithm_name: str,
+    output_dir: str | Path | None = None,
+    suffix: str = "",
+) -> Path:
+    """Generates a PNG showing each agent's evacuation path and returns its path."""
+    fig = _make_path_figure(config, agents, exits, hazards, obstacles, algorithm_name)
+
+    out_dir = Path(output_dir) if output_dir else _DEFAULT_PATHS_OUTPUT_DIR
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    out_path = out_dir / f"{config.scenario_id}_{algorithm_name}{suffix}.png"
+    fig.savefig(str(out_path), dpi=150, bbox_inches="tight", facecolor="white")
+    plt.close(fig)
+    print(f"  Saved: {out_path}")
+    return out_path

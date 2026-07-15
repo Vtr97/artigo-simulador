@@ -19,7 +19,14 @@ _ALGORITHMS = {
 }
 
 
-def _run_one(scenario_path: str, algorithm_name: str, seed: int | None, no_export: bool) -> int:
+def _run_one(
+    scenario_path: str,
+    algorithm_name: str,
+    seed: int | None,
+    no_export: bool,
+    plot_paths: bool = False,
+    plot_output_dir: str | None = None,
+) -> int:
     config = load_scenario(scenario_path)
     if seed is not None:
         config.agents.seed = seed
@@ -50,6 +57,13 @@ def _run_one(scenario_path: str, algorithm_name: str, seed: int | None, no_expor
         )
         print(f"  Results saved to : {csv_path}")
 
+    if plot_paths:
+        from utils.graph_plotter import generate_path_image
+        img_path = generate_path_image(
+            config, agents, exits, hazards, obstacles, algorithm_name, plot_output_dir
+        )
+        print(f"  Path plot saved  : {img_path}")
+
     return 0 if results["finalized"] else 1
 
 
@@ -71,6 +85,14 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     run_p.add_argument("--seed", type=int, default=None, help="Override do seed dos agentes.")
     run_p.add_argument("--no-export", action="store_true", help="Não exporta CSV.")
+    run_p.add_argument(
+        "--plot-paths", action="store_true",
+        help="Gera imagem das trajetórias dos agentes após a simulação.",
+    )
+    run_p.add_argument(
+        "--plot-output-dir", default=None, metavar="DIR",
+        help="Diretório de saída para o plot de trajetórias (padrão: src/results/plots/paths/).",
+    )
 
     # -- run-all --
     all_p = sub.add_parser("run-all", help="Executa todos os YAMLs de um diretório para todos os algoritmos.")
@@ -111,6 +133,25 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Diretório de saída (padrão: src/results/plots/initial/).",
     )
 
+    # -- plot-paths --
+    pp_p = sub.add_parser(
+        "plot-paths",
+        help="Executa um cenário e gera imagem das trajetórias de evacuação dos agentes.",
+    )
+    pp_p.add_argument("scenario", help="Caminho para o arquivo YAML do cenário.")
+    pp_p.add_argument(
+        "--algorithm", "-a",
+        choices=list(_ALGORITHMS),
+        required=True,
+        help="Algoritmo de evacuação.",
+    )
+    pp_p.add_argument("--seed", type=int, default=None, help="Override do seed dos agentes.")
+    pp_p.add_argument(
+        "--output-dir",
+        default=None,
+        help="Diretório de saída (padrão: src/results/plots/paths/).",
+    )
+
     return parser
 
 
@@ -118,7 +159,10 @@ def main() -> None:
     args = _build_parser().parse_args()
 
     if args.command == "run":
-        sys.exit(_run_one(args.scenario, args.algorithm, args.seed, args.no_export))
+        sys.exit(_run_one(
+            args.scenario, args.algorithm, args.seed, args.no_export,
+            plot_paths=args.plot_paths, plot_output_dir=args.plot_output_dir,
+        ))
 
     elif args.command == "run-all":
         scenarios_dir = Path(args.scenarios_dir)
@@ -152,6 +196,12 @@ def main() -> None:
             print(f"\n{len(paths)} imagem(ns) gerada(s).")
         else:
             generate_initial_image(target, out_dir)
+
+    elif args.command == "plot-paths":
+        sys.exit(_run_one(
+            args.scenario, args.algorithm, args.seed, no_export=True,
+            plot_paths=True, plot_output_dir=args.output_dir,
+        ))
 
 
 if __name__ == "__main__":
