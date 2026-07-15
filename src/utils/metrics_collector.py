@@ -35,23 +35,25 @@ class MetricsCollector:
                 distances[agent.id] = math.inf
             return distances
 
+        # Run Dijkstra once per exit on the reversed graph (O(K × E log V)),
+        # then look up each agent's position — much cheaper than one Dijkstra
+        # per (agent, exit) pair (O(N × K × E log V)).
+        reversed_graph = self._grid.graph.reverse(copy=False)
+        per_exit_dist: dict[object, dict[tuple[int, int], float]] = {}
+        for exit_ in self._exits:
+            if exit_.pos not in reversed_graph:
+                continue
+            lengths = nx.single_source_dijkstra_path_length(
+                reversed_graph, exit_.pos, weight="base_weight"
+            )
+            per_exit_dist[exit_] = dict(lengths)
+
         for agent in self._agents:
-            best = math.inf
-            for exit_ in self._exits:
-                try:
-                    d = nx.shortest_path_length(
-                        self._grid.graph,
-                        source=agent.current_pos,
-                        target=exit_.pos,
-                        weight="base_weight",
-                    )
-                except (nx.NetworkXNoPath, nx.NodeNotFound):
-                    continue
-
-                if d < best:
-                    best = float(d)
-
-            distances[agent.id] = best
+            best = min(
+                (per_exit_dist[e].get(agent.current_pos, math.inf) for e in per_exit_dist),
+                default=math.inf,
+            )
+            distances[agent.id] = float(best)
 
         return distances
 
