@@ -146,32 +146,43 @@ class TestBuildSafetyLevelMap:
 
 class TestBuildSafetyLayerCrowd:
     def test_no_agents_returns_empty_dict(self):
-        crowd = ECSSNAlgorithm._build_safety_layer_crowd([], {(1, 1): 0})
+        gm = GridManager(2, 2)
+        crowd = ECSSNAlgorithm._build_safety_layer_crowd(gm, {(1, 1): 0})
         assert crowd == {}
 
     def test_agent_at_safe_node_assigned_to_inf_level(self):
+        gm = GridManager(4, 4)
         agent = Agent(1, (3, 3))
+        gm.place_entity(agent)
         slm: dict[tuple[int, int], float] = {(1, 1): 0}  # (3,3) not in map
-        crowd = ECSSNAlgorithm._build_safety_layer_crowd([agent], slm)
+        crowd = ECSSNAlgorithm._build_safety_layer_crowd(gm, slm)
         assert crowd.get(math.inf, 0) == 1
 
     def test_agent_at_level_one_node_counted(self):
+        gm = GridManager(3, 1)
         agent = Agent(1, (1, 0))
+        gm.place_entity(agent)
         slm: dict[tuple[int, int], float] = {(1, 0): 1}
-        crowd = ECSSNAlgorithm._build_safety_layer_crowd([agent], slm)
+        crowd = ECSSNAlgorithm._build_safety_layer_crowd(gm, slm)
         assert crowd[1] == 1
 
     def test_multiple_agents_same_level_summed(self):
+        gm = GridManager(4, 1)
         slm: dict[tuple[int, int], float] = {(1, 0): 1, (2, 0): 1, (3, 0): 2}
         agents = [Agent(1, (1, 0)), Agent(2, (2, 0)), Agent(3, (3, 0))]
-        crowd = ECSSNAlgorithm._build_safety_layer_crowd(agents, slm)
+        for a in agents:
+            gm.place_entity(a)
+        crowd = ECSSNAlgorithm._build_safety_layer_crowd(gm, slm)
         assert crowd[1] == 2
         assert crowd[2] == 1
 
     def test_agents_at_mixed_levels(self):
+        gm = GridManager(6, 6)
         slm: dict[tuple[int, int], float] = {(0, 0): 0, (1, 0): 1}
         agents = [Agent(1, (0, 0)), Agent(2, (1, 0)), Agent(3, (5, 5))]
-        crowd = ECSSNAlgorithm._build_safety_layer_crowd(agents, slm)
+        for a in agents:
+            gm.place_entity(a)
+        crowd = ECSSNAlgorithm._build_safety_layer_crowd(gm, slm)
         assert crowd[0] == 1
         assert crowd[1] == 1
         assert crowd.get(math.inf, 0) == 1
