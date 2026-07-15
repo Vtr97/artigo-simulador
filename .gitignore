@@ -173,4 +173,11 @@ poetry.toml
 # LSP config files
 pyrightconfig.json
 
+# --- Projeto: simulador de evacuação ---
+# Cenários
+src/config/scenarios/
+
+# Resultados gerados em runtime (CSVs, gráficos)
+src/results/
+
 # End of https://www.toptal.com/developers/gitignore/api/python
