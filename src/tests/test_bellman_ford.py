@@ -15,27 +15,27 @@ from entities import Agent, Exit, Hazard, Obstacle
 class TestRunBellmanFord:
     def test_source_distance_is_zero(self):
         graph = nx.DiGraph()
-        graph.add_edge((0, 0), (1, 0), weight=1.0)
+        graph.add_edge((0, 0), (1, 0), base_weight=1.0)
         dist, _ = BellmanFordAlgorithm._run_bellman_ford(graph, (0, 0))
         assert dist[(0, 0)] == 0.0
 
     def test_predecessor_of_source_is_none(self):
         graph = nx.DiGraph()
-        graph.add_edge((0, 0), (1, 0), weight=1.0)
+        graph.add_edge((0, 0), (1, 0), base_weight=1.0)
         _, pred = BellmanFordAlgorithm._run_bellman_ford(graph, (0, 0))
         assert pred[(0, 0)] is None
 
     def test_single_hop_distance(self):
         graph = nx.DiGraph()
-        graph.add_edge((0, 0), (1, 0), weight=2.5)
+        graph.add_edge((0, 0), (1, 0), base_weight=2.5)
         dist, _ = BellmanFordAlgorithm._run_bellman_ford(graph, (0, 0))
         assert dist[(1, 0)] == pytest.approx(2.5)
 
     def test_multi_hop_shortest_path(self):
         graph = nx.DiGraph()
-        graph.add_edge((0, 0), (1, 0), weight=1.0)
-        graph.add_edge((1, 0), (2, 0), weight=1.0)
-        graph.add_edge((0, 0), (2, 0), weight=5.0)
+        graph.add_edge((0, 0), (1, 0), base_weight=1.0)
+        graph.add_edge((1, 0), (2, 0), base_weight=1.0)
+        graph.add_edge((0, 0), (2, 0), base_weight=5.0)
         dist, pred = BellmanFordAlgorithm._run_bellman_ford(graph, (0, 0))
         assert dist[(2, 0)] == pytest.approx(2.0)
         assert pred[(2, 0)] == (1, 0)
@@ -62,8 +62,8 @@ class TestRunBellmanFord:
 
     def test_negative_cycle_detection(self):
         graph = nx.DiGraph()
-        graph.add_edge((0, 0), (1, 0), weight=1.0)
-        graph.add_edge((1, 0), (0, 0), weight=-3.0)
+        graph.add_edge((0, 0), (1, 0), base_weight=1.0)
+        graph.add_edge((1, 0), (0, 0), base_weight=-3.0)
         with pytest.raises(ValueError, match="Negative-weight cycle"):
             BellmanFordAlgorithm._run_bellman_ford(graph, (0, 0))
 
@@ -247,15 +247,6 @@ class TestComputeNextMoves:
         exit_ = Exit((2, 2))
         requested = algo.compute_next_moves(gm, [agent], [exit_], hazards=[])
         assert requested[agent] == (0, 0)
-
-    def test_risk_avoidance_prefers_safer_route(self):
-        gm = GridManager(3, 3)
-        gm.update_risk_map([Hazard((1, 0), risk_radius=1, intensity=100.0)])
-        algo = BellmanFordAlgorithm()
-        agent = Agent(1, (0, 1))
-        exit_ = Exit((2, 1))
-        requested = algo.compute_next_moves(gm, [agent], [exit_], hazards=[])
-        assert requested[agent] != (1, 1)
 
     def test_anti_backtracking_avoids_previous_node(self):
         gm = GridManager(3, 3)

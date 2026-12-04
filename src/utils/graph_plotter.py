@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -94,17 +95,19 @@ def _draw_base_grid(
     W, H = config.grid_width, config.grid_height
     obstacle_positions = {o.pos for o in obstacles}
 
-    # ── 1. Hazard zones ───────────────────────────────────────────────────
-    zone = _hazard_zone(hazards, W, H, obstacle_positions)
-    for (x, y), hex_color in zone.items():
-        ax.add_patch(
-            mpatches.Rectangle((x, _cy(y, H)), 1, 1, color=hex_color, alpha=_RISK_ALPHA, zorder=1)
-        )
-
-    # ── 2. Obstacles ──────────────────────────────────────────────────
+    # ── 1. Obstacles ──────────────────────────────────────────────────
     for obs in obstacles:
         x, y = obs.pos
         ax.add_patch(mpatches.Rectangle((x, _cy(y, H)), 1, 1, color=_COLOR_OBSTACLE, zorder=2))
+
+    # ── 2. Hazards (danger cells) ─────────────────────────────────────
+    for hazard in hazards:
+        x, y = hazard.pos
+        ax.add_patch(
+            mpatches.Rectangle(
+                (x, _cy(y, H)), 1, 1, facecolor=_COLOR_HAZARD, edgecolor="#C0392B", linewidth=0.3, zorder=2
+            )
+        )
 
     # ── 3. Exits (diamond polygon) ──────────────────────────────────
     for exit_ in exits:
@@ -116,15 +119,7 @@ def _draw_base_grid(
             closed=True, facecolor=_COLOR_EXIT, linewidth=0, zorder=3,
         ))
 
-    # ── 4. Hazard centres (double-circle) ────────────────────────────
-    for hazard in hazards:
-        x, y = hazard.pos
-        hcx, hcy = x + 0.5, _cy(y, H) + 0.5
-        ax.add_patch(mpatches.Circle((hcx, hcy), 0.42, color=_COLOR_HAZARD, linewidth=0, zorder=4))
-        ax.add_patch(mpatches.Circle((hcx, hcy), 0.32, color="#FAFAFA",     linewidth=0, zorder=5))
-        ax.add_patch(mpatches.Circle((hcx, hcy), 0.23, color=_COLOR_HAZARD, linewidth=0, zorder=6))
-
-    # ── 5. Grid lines ─────────────────────────────────────────────────
+    # ── 4. Grid lines ─────────────────────────────────────────────────
     for xi in range(W + 1):
         ax.axvline(xi, color="#D0D0D0", linewidth=0.25, zorder=0)
     for yi in range(H + 1):
@@ -142,46 +137,61 @@ def _make_initial_figure(
     exits: list[Exit],
     hazards: list[Hazard],
     obstacles: list[Obstacle],
+    show_agents: bool = True,
 ) -> plt.Figure:
-    """Build a matplotlib Figure showing the scenario's initial state."""
+    """Build a matplotlib Figure showing the scenario's initial state.
+
+    Args:
+        show_agents: When False, agents are omitted and only the static
+            evacuation elements (exits, hazards, obstacles, risk zones) are drawn.
+    """
     W, H = config.grid_width, config.grid_height
     scale_in = 10.0 / max(W, H)
 
-    fig, ax = plt.subplots(figsize=(W * scale_in + 2.5, H * scale_in + 0.8))
+    fig, ax = plt.subplots(figsize=(W * scale_in + 3.0, H * scale_in + 0.8))
     ax.set_facecolor("#FAFAFA")
 
     _draw_base_grid(ax, config, exits, hazards, obstacles)
 
     # ── Agents (filled circles) ──────────────────────────────────────
-    for agent in agents:
-        x, y = agent.current_pos
-        ax.add_patch(
-            mpatches.Circle(
-                (x + 0.5, _cy(y, H) + 0.5), 0.35, color=_COLOR_AGENT, linewidth=0, zorder=3,
+    if show_agents:
+        for agent in agents:
+            x, y = agent.current_pos
+            ax.add_patch(
+                mpatches.Circle(
+                    (x + 0.5, _cy(y, H) + 0.5), 0.35, color=_COLOR_AGENT, linewidth=0, zorder=3,
+                )
             )
-        )
 
     # ── Title ─────────────────────────────────────────────────────────
-    title = config.scenario_id
-    if config.description:
-        title += f"\n{config.description}"
-    ax.set_title(title, fontsize=11, pad=6)
+    if config.scenario_id.lower().startswith("school"):
+        title = "Escola"
+    elif config.scenario_id.lower().startswith("shopping"):
+        title = "Shopping"
+    else:
+        title = config.scenario_id
+    ax.set_title(title, fontsize=22, fontweight="bold", pad=14)
 
     # ── Legend ─────────────────────────────────────────────────────
-    legend_elements = [
-        Line2D([0], [0], marker="o", color="w", markerfacecolor=_COLOR_AGENT,
-               markersize=8, label="Agent"),
-        mpatches.Patch(color=_COLOR_EXIT, label="Exit"),
-        mpatches.Patch(color=_COLOR_HAZARD, label="Hazard"),
-        mpatches.Patch(color=_COLOR_OBSTACLE, label="Obstacle"),
-        mpatches.Patch(facecolor="#FF8000", alpha=_RISK_ALPHA, label="Risk Zone"),
-    ]
+    legend_elements = []
+    if show_agents:
+        legend_elements.append(
+            Line2D([0], [0], marker="o", color="w", markerfacecolor=_COLOR_AGENT,
+                   markersize=16, label="Pedestre"),
+        )
+    legend_elements.append(mpatches.Patch(color=_COLOR_EXIT, label="Saída"))
+    if hazards:
+        legend_elements.append(mpatches.Patch(color=_COLOR_HAZARD, label="Perigo"))
+    legend_elements.append(mpatches.Patch(color=_COLOR_OBSTACLE, label="Obstáculo"))
     ax.legend(
         handles=legend_elements,
         loc="upper left",
-        bbox_to_anchor=(1.01, 1.0),
+        bbox_to_anchor=(1.02, 1.0),
         borderaxespad=0,
-        fontsize=8,
+        fontsize=18,
+        labelspacing=0.9,
+        handlelength=1.6,
+        handleheight=1.2,
         framealpha=0.9,
     )
 
@@ -197,14 +207,19 @@ def _make_initial_figure(
 def generate_initial_image(
     scenario_path: str | Path,
     output_dir: str | Path | None = None,
+    show_agents: bool = True,
 ) -> Path:
-    """Generates a PNG of the scenario's initial state and returns its path."""
+    """Generates a PNG of the scenario's initial state and returns its path.
+
+    Args:
+        show_agents: When False, agents are omitted from the image.
+    """
     from config.schema import load_scenario, build_simulation
 
     config = load_scenario(scenario_path)
     _, agents, exits, hazards, obstacles = build_simulation(config)
 
-    fig = _make_initial_figure(config, agents, exits, hazards, obstacles)
+    fig = _make_initial_figure(config, agents, exits, hazards, obstacles, show_agents=show_agents)
 
     out_dir = Path(output_dir) if output_dir else _DEFAULT_OUTPUT_DIR
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -219,6 +234,7 @@ def generate_initial_image(
 def generate_all(
     scenarios_dir: str | Path,
     output_dir: str | Path | None = None,
+    show_agents: bool = True,
 ) -> list[Path]:
     """Generates initial-state images for all YAML scenarios in *scenarios_dir*."""
     scenarios_dir = Path(scenarios_dir)
@@ -230,7 +246,7 @@ def generate_all(
     paths: list[Path] = []
     for yaml_file in yaml_files:
         try:
-            paths.append(generate_initial_image(yaml_file, output_dir))
+            paths.append(generate_initial_image(yaml_file, output_dir, show_agents=show_agents))
         except Exception as exc:  # noqa: BLE001
             print(f"  [WARN] {yaml_file.name}: {exc}")
 
@@ -284,31 +300,40 @@ def _make_path_figure(
                 markeredgecolor="white", markeredgewidth=0.5, zorder=6)
 
     # ── Title ──────────────────────────────────────────────────────
-    title = f"{config.scenario_id}  —  {algorithm_name}"
-    if config.description:
-        title += f"\n{config.description}"
-    ax.set_title(title, fontsize=11, pad=6)
+    if config.scenario_id.lower().startswith("school"):
+        s_title = "Escola"
+    elif config.scenario_id.lower().startswith("shopping"):
+        s_title = "Shopping"
+    else:
+        s_title = config.scenario_id
+    title = f"{s_title}  —  {algorithm_name}"
+    ax.set_title(title, fontsize=16, fontweight="bold", pad=12)
 
     # ── Legend ──────────────────────────────────────────────────────
     legend_elements = [
-        mpatches.Patch(color=_COLOR_EXIT, label="Exit"),
-        mpatches.Patch(color=_COLOR_HAZARD, label="Hazard"),
-        mpatches.Patch(color=_COLOR_OBSTACLE, label="Obstacle"),
-        mpatches.Patch(facecolor="#FF8000", alpha=_RISK_ALPHA, label="Risk Zone"),
-        Line2D([0], [0], color="gray", linewidth=1.4, label="Agent Path"),
+        mpatches.Patch(color=_COLOR_EXIT, label="Saída"),
+    ]
+    if hazards:
+        legend_elements.append(mpatches.Patch(color=_COLOR_HAZARD, label="Perigo"))
+    legend_elements += [
+        mpatches.Patch(color=_COLOR_OBSTACLE, label="Obstáculo"),
+        Line2D([0], [0], color="gray", linewidth=1.4, label="Trajetória"),
         Line2D([0], [0], marker="o", color="w", markerfacecolor="gray",
-               markersize=5, label="Start"),
+               markersize=8, label="Início"),
         Line2D([0], [0], marker="*", color="w", markerfacecolor="gray",
-               markersize=9, label="Evacuated"),
+               markersize=12, label="Evacuado"),
         Line2D([0], [0], marker="X", color="w", markerfacecolor="gray",
-               markersize=7, label="Not Evacuated"),
+               markersize=10, label="Não Evacuado"),
     ]
     ax.legend(
         handles=legend_elements,
         loc="upper left",
-        bbox_to_anchor=(1.01, 1.0),
+        bbox_to_anchor=(1.02, 1.0),
         borderaxespad=0,
-        fontsize=8,
+        fontsize=12,
+        labelspacing=0.7,
+        handlelength=1.4,
+        handleheight=1.0,
         framealpha=0.9,
     )
 

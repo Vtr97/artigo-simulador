@@ -121,8 +121,11 @@ class MetricsCollector:
             theoretical = self._theoretical_dist.get(agent.id, math.inf)
             if theoretical in (0.0, math.inf):
                 continue
-            real_steps = len(agent.path_history) - 1
-            stretches.append(real_steps / theoretical)
+            real_dist = sum(
+                math.dist(agent.path_history[i], agent.path_history[i + 1])
+                for i in range(len(agent.path_history) - 1)
+            )
+            stretches.append(real_dist / theoretical)
 
         if not stretches:
             return 0.0
@@ -137,11 +140,23 @@ class MetricsCollector:
         graph = self._grid.graph
 
         for hazard in hazards:
-            if hazard.pos not in graph:
-                continue
-
-            queue: deque[tuple[tuple[int, int], int]] = deque([(hazard.pos, 0)])
-            visited: set[tuple[int, int]] = {hazard.pos}
+            if hazard.pos in graph:
+                queue: deque[tuple[tuple[int, int], int]] = deque([(hazard.pos, 0)])
+                visited: set[tuple[int, int]] = {hazard.pos}
+            else:
+                # Hazard cell was removed from the graph (impassable).
+                # Seed graph-present neighbours at hop 1 so risk still propagates.
+                queue = deque()
+                visited = {hazard.pos}
+                hx, hy = hazard.pos
+                for dx in (-1, 0, 1):
+                    for dy in (-1, 0, 1):
+                        if dx == 0 and dy == 0:
+                            continue
+                        nb = (hx + dx, hy + dy)
+                        if nb in graph:
+                            visited.add(nb)
+                            queue.append((nb, 1))
 
             while queue:
                 node, hops = queue.popleft()

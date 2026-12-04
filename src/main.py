@@ -7,7 +7,7 @@ from pathlib import Path
 # Ensure src/ is on sys.path regardless of the working directory.
 sys.path.insert(0, str(Path(__file__).parent))
 
-from algorithms import BellmanFordAlgorithm, BEMEAlgorithm, ECSSNAlgorithm
+from algorithms import BellmanFordAlgorithm, BEMEAlgorithm, DijkstraAlgorithm, ECSSNAlgorithm
 from config.schema import load_scenario, build_simulation
 from core.simulation_engine import SimulationEngine
 from utils.exporter import export_results
@@ -15,6 +15,7 @@ from utils.exporter import export_results
 _ALGORITHMS = {
     "bellman_ford": BellmanFordAlgorithm,
     "beme": BEMEAlgorithm,
+    "dijkstra": DijkstraAlgorithm,
     "ecssn": ECSSNAlgorithm,
 }
 
@@ -32,7 +33,9 @@ def _run_one(
         config.agents.seed = seed
 
     grid, agents, exits, hazards, obstacles = build_simulation(config)
-    engine = SimulationEngine(grid, _ALGORITHMS[algorithm_name](), agents, exits, hazards, obstacles)
+    engine = SimulationEngine(
+        grid, _ALGORITHMS[algorithm_name](), agents, exits, hazards, obstacles, seed=config.agents.seed
+    )
     results = engine.run(max_ticks=config.max_ticks)
 
     exec_t = results.get("execution_time") or {}
@@ -132,6 +135,12 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Diretório de saída (padrão: src/results/plots/initial/).",
     )
+    pi_p.add_argument(
+        "--no-agents",
+        action="store_true",
+        default=False,
+        help="Omite os agentes da imagem, exibindo apenas exits, hazards e obstáculos.",
+    )
 
     # -- plot-paths --
     pp_p = sub.add_parser(
@@ -191,11 +200,12 @@ def main() -> None:
         from utils.graph_plotter import generate_initial_image, generate_all
         target = Path(args.target)
         out_dir = args.output_dir
+        show_agents = not args.no_agents
         if target.is_dir():
-            paths = generate_all(target, out_dir)
+            paths = generate_all(target, out_dir, show_agents=show_agents)
             print(f"\n{len(paths)} imagem(ns) gerada(s).")
         else:
-            generate_initial_image(target, out_dir)
+            generate_initial_image(target, out_dir, show_agents=show_agents)
 
     elif args.command == "plot-paths":
         sys.exit(_run_one(

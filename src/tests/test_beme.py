@@ -1,4 +1,5 @@
 import math
+from unittest.mock import patch
 
 import pytest
 
@@ -191,8 +192,8 @@ class TestGetNextHop:
         hop = BEMEAlgorithm._get_next_hop(gm, agent, exit_, dist[exit_])
         assert hop != (1, 0)
 
-    def test_skips_occupied_non_exit_cell(self):
-        # 1-row grid: (1,0) is the only forward step from (0,0); block it with an agent
+    def test_free_flow_desires_shortest_path_even_if_occupied(self):
+        # 1-row grid: (1,0) is the only forward step from (0,0); desires it even if occupied
         gm = GridManager(5, 1)
         agent = Agent(0, (0, 0))
         blocker = Agent(1, (1, 0))
@@ -200,7 +201,7 @@ class TestGetNextHop:
         exit_ = Exit((4, 0))
         dist = BEMEAlgorithm._build_per_exit_dist(gm, [exit_])
         hop = BEMEAlgorithm._get_next_hop(gm, agent, exit_, dist[exit_])
-        assert hop == (0, 0)
+        assert hop == (1, 0)
 
     def test_allows_move_to_occupied_exit(self):
         # Exit cell occupied by another entity; agent must still be able to move there
@@ -213,15 +214,14 @@ class TestGetNextHop:
         hop = BEMEAlgorithm._get_next_hop(gm, agent, exit_, dist[exit_])
         assert hop == (1, 0)
 
-    def test_falls_back_when_all_options_blocked(self):
-        # 1-row grid of 4: agent at (1,0), exit at (3,0), (2,0) blocked, (0,0) = backtrack
-        gm = GridManager(4, 1)
+    def test_falls_back_when_no_neighbor_reduces_distance(self):
+        # Grid where only neighbor is backtrack node; agent stays in place
+        gm = GridManager(3, 1)
         agent = Agent(0, (1, 0))
         agent.path_history = [(0, 0), (1, 0)]
-        exit_ = Exit((3, 0))
-        blocker = Agent(99, (2, 0))
-        gm.place_entity(blocker)
+        exit_ = Exit((0, 0))  # exit is behind, but (0,0) is backtrack
         dist = BEMEAlgorithm._build_per_exit_dist(gm, [exit_])
+        # (2,0) increases distance (dist=2 vs current=1), (0,0) is backtrack
         hop = BEMEAlgorithm._get_next_hop(gm, agent, exit_, dist[exit_])
         assert hop == (1, 0)
 
@@ -294,3 +294,85 @@ class TestComputeNextMoves:
         exit_ = Exit((4, 4))
         algo.compute_next_moves(gm, [agent], [exit_], [])
         assert agent.assigned_exit is exit_
+
+
+# ---------------------------------------------------------------------------
+# Single allocation policy & reset
+# ---------------------------------------------------------------------------
+
+
+class TestBEMESingleAllocation:
+    def test_exit_assignment_is_static_across_multiple_ticks(self):
+        """Verifies that agents never change assigned_exit across multiple ticks."""
+        gm = GridManager(10, 1)
+        exits = [Exit((0, 0)), Exit((9, 0))]
+        agents = [Agent(0, (1, 0)), Agent(1, (2, 0)), Agent(2, (7, 0)), Agent(3, (8, 0))]
+        algo = BEMEAlgorithm()
+
+        # Tick 1
+        algo.compute_next_moves(gm, agents, exits, [])
+        initial_assignments = {a: a.assigned_exit for a in agents}
+        assert all(exit_ is not None for exit_ in initial_assignments.values())
+
+        # Simulate movement
+        agents[0].update_position((0, 0))  # reached exit 0
+        agents[1].update_position((1, 0))
+        agents[2].update_position((8, 0))
+        agents[3].update_position((9, 0))  # reached exit 1
+
+        # Tick 2
+        algo.compute_next_moves(gm, agents, exits, [])
+        for a in agents:
+            assert a.assigned_exit is initial_assignments[a], (
+                f"Agent {a.id} was redirected from {initial_assignments[a]} to {a.assigned_exit}"
+            )
+
+    def test_assign_exits_called_only_once(self):
+        """Verifies that _assign_exits is called only once for already assigned agents."""
+        gm = GridManager(6, 1)
+        exits = [Exit((0, 0)), Exit((5, 0))]
+        agents = [Agent(0, (1, 0)), Agent(1, (4, 0))]
+        algo = BEMEAlgorithm()
+
+        with patch.object(BEMEAlgorithm, "_assign_exits", wraps=algo._assign_exits) as mock_assign:
+            # Tick 1: should call _assign_exits
+            algo.compute_next_moves(gm, agents, exits, [])
+            assert mock_assign.call_count == 1
+
+            # Tick 2: all agents already assigned, should not call _assign_exits again
+            algo.compute_next_moves(gm, agents, exits, [])
+            assert mock_assign.call_count == 1
+
+            # Tick 3: still no calls
+            algo.compute_next_moves(gm, agents, exits, [])
+            assert mock_assign.call_count == 1
+
+    def test_late_unassigned_agent_gets_assigned(self):
+        """A new agent introduced later gets assigned without modifying prior assignments."""
+        gm = GridManager(10, 1)
+        exits = [Exit((0, 0)), Exit((9, 0))]
+        a0 = Agent(0, (1, 0))
+        algo = BEMEAlgorithm()
+
+        algo.compute_next_moves(gm, [a0], exits, [])
+        assigned_0 = a0.assigned_exit
+        assert assigned_0 is exits[0]
+
+        # New unassigned agent joins
+        a1 = Agent(1, (8, 0))
+        algo.compute_next_moves(gm, [a0, a1], exits, [])
+        assert a0.assigned_exit is assigned_0
+        assert a1.assigned_exit is exits[1]
+
+    def test_reset_clears_cached_distance_maps(self):
+        gm = GridManager(5, 5)
+        algo = BEMEAlgorithm()
+        agent = Agent(0, (0, 0))
+        exit_ = Exit((4, 4))
+
+        algo.compute_next_moves(gm, [agent], [exit_], [])
+        assert algo._cached_per_exit_dist is not None
+
+        algo.reset()
+        assert algo._cached_per_exit_dist is None
+

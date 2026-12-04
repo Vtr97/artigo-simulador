@@ -6,25 +6,27 @@ classDiagram
 
     class Agent {
         -int id
-        -tuple currentPos
-        -tuple nextMove
+        -tuple current_pos
+        -tuple next_move
         -bool _evacuated
-        -list pathHistory
-        -Exit assignedExit
-        +bool isEvacuated
-        +updatePosition(newNode)
+        -list path_history
+        -Exit assigned_exit
+        -float time_until_next_move
+        +bool is_evacuated
+        +bool is_ready_to_move
+        +update_position(new_node)
     }
 
     class Exit {
         +int width
-        -int totalEvacuated
+        -int total_evacuated
         +evacuate(agent)
     }
 
     class Hazard {
-        -int riskRadius
+        -int risk_radius
         -float intensity
-        +getAffectedNodes(graph) dict
+        +get_affected_nodes(graph) dict
     }
 
     class Obstacle {
@@ -40,14 +42,16 @@ classDiagram
     }
 
     class GridManager {
-        -nx.Graph graph
+        -nx.DiGraph graph
         -int width
         -int height
-        -Map~Node, Entity~ occupancyMap
-        +getNeighbors(node)
-        +isCellOccupied(node)
-        +updateRiskMap(hazards)
-        +addObstacle(pos)
+        -dict occupancyMap
+        +get_neighbors(node)
+        +is_cell_occupied(node)
+        +update_risk_map(hazards)
+        +add_obstacle(obstacle)
+        +place_entity(entity)
+        +remove_entity(pos)
     }
 
     class IEvacuationAlgorithm {

@@ -23,7 +23,7 @@ class ECSSNAlgorithm(IEvacuationAlgorithm):
     pure (geometry only)
     """
 
-    def __init__(self, num_safety_layers: int = 4) -> None:
+    def __init__(self, num_safety_layers: int | None = None) -> None:
         self.num_safety_layers = num_safety_layers
         # All three caches are static: base_weight geometry and hazard positions
         # never change once the simulation starts.
@@ -81,16 +81,29 @@ class ECSSNAlgorithm(IEvacuationAlgorithm):
         visited: set[tuple[int, int]] = set()
 
         for hazard in hazards:
-            if hazard.pos not in grid.graph:
-                continue
-            if hazard.pos not in visited:
-                visited.add(hazard.pos)
-                safety_level[hazard.pos] = 0
-                queue.append((hazard.pos, 0))
+            if hazard.pos in grid.graph:
+                # Normal case: hazard cell is present — seed BFS at level 0.
+                if hazard.pos not in visited:
+                    visited.add(hazard.pos)
+                    safety_level[hazard.pos] = 0
+                    queue.append((hazard.pos, 0))
+            else:
+                # Hazard cell was removed from graph (impassable).
+                # Seed its graph-present neighbours at level 1.
+                hx, hy = hazard.pos
+                for dx in (-1, 0, 1):
+                    for dy in (-1, 0, 1):
+                        if dx == 0 and dy == 0:
+                            continue
+                        neighbour = (hx + dx, hy + dy)
+                        if neighbour in grid.graph and neighbour not in visited:
+                            visited.add(neighbour)
+                            safety_level[neighbour] = 1
+                            queue.append((neighbour, 1))
 
         while queue:
             node, level = queue.popleft()
-            if level < self.num_safety_layers:
+            if self.num_safety_layers is None or level < self.num_safety_layers:
                 for neighbor in grid.graph.successors(node):
                     if neighbor not in visited:
                         visited.add(neighbor)
@@ -282,9 +295,21 @@ class ECSSNAlgorithm(IEvacuationAlgorithm):
                     best_exit = exit_
             agent.assigned_exit = best_exit
 
-            # Exclude occupied non-exit cells to prevent swap collisions.
+            # Checagem de células livres de outros pedestres (ou células de saída).
+            # DECISÃO ARQUITETURAL / MODELAGEM:
+            # No artigo original do ECSSN (Jindal et al.), "vizinhos não bloqueados" (unblocked neighbors)
+            # no Estágio 3 são tratados microscopicamente como células não ocupadas por outro pedestre
+            # no instante t (a menos que seja a saída), forçando o pedestre a buscar ativamente desvios
+            # locais para rotas alternativas desimpedidas.
+            #
+            # COMO VOLTAR AO FUNCIONAMENTO DE FLUXO LIVRE PURO:
+            # Caso deseje que o ECSSN atue em modo de "fluxo livre" (ignorando a presença imediata de outros
+            # pedestres e delegando toda a retenção e avanço em fila indiana exclusivamente ao MovementArbitrator
+            # do autômato celular, em simetria com Dijkstra e BEME), basta substituir o filtro abaixo por:
+            #     neighbors = list(grid.get_neighbors(current_pos))
             neighbors = [
-                n for n in grid.get_neighbors(current_pos)
+                n
+                for n in grid.get_neighbors(current_pos)
                 if not grid.is_cell_occupied(n) or n in exit_positions
             ]
             requested_moves[agent] = self._find_next_move(

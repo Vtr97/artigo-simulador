@@ -7,6 +7,14 @@ if TYPE_CHECKING:
 
 
 class Exit(Entity):
+    """
+    Represents an exit in the simulation.
+
+    Attributes:
+        pos (tuple[int, int]): The position of the exit.
+        width (int): The width of the exit.
+        total_evacuated (int): The total number of agents evacuated through this exit.
+    """
     def __init__(self, pos: tuple[int, int], width: int = 1) -> None:
         super().__init__(pos)
         self.width: int = width

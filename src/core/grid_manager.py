@@ -38,6 +38,12 @@ class GridManager:
         if obstacle.pos in self.graph:
             self.graph.remove_node(obstacle.pos)
 
+    def make_impassable(self, pos: tuple[int, int]) -> None:
+        """Removes a cell from the routing graph without adding it to the
+        occupancy map (used for hazard cells after risk weights are set)."""
+        if pos in self.graph:
+            self.graph.remove_node(pos)
+
     def place_entity(self, entity: Entity) -> None:
         """Places a non-obstacle entity (Agent, Exit, Hazard) in the occupancyMap."""
         if entity.pos in self.occupancyMap:

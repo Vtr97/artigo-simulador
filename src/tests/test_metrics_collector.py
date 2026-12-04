@@ -1,3 +1,5 @@
+import math
+
 import pytest
 
 from core.grid_manager import GridManager
@@ -167,7 +169,8 @@ class TestCalculateAPS:
         agent.update_position((2, 0))
         exit_.evacuate(agent)
 
-        assert collector.calculate_aps() == pytest.approx(1.5)
+        # real dist: 1.0 + 1.0 + sqrt(2); theoretical: 2.0 -> APS = 1 + sqrt(2)/2
+        assert collector.calculate_aps() == pytest.approx(1 + math.sqrt(2) / 2)
 
     def test_returns_zero_when_no_agents_evacuated(self):
         grid = GridManager(3, 3)

@@ -14,19 +14,24 @@ from .base import IEvacuationAlgorithm
 class BEMEAlgorithm(IEvacuationAlgorithm):
     """Balanced Evacuation Algorithm for Multiple Exits (BEME).
 
-    Implements BEME (Kurdi et al., 2021) using two phases per tick:
+    Implements BEME (Kurdi et al., 2021) with static initial balanced assignment:
       1. Phase 1 — LSDL: Dijkstra per exit (reversed graph, base_weight) to build
          per-exit distance maps and sorted Local Shortest Distance Lists.
       2. Phase 2 — GSDL: balanced assignment via heap that picks the
          minimum-distance (pedestrian, exit) pair from all LSDL fronts, assigning
          agents to exits until each exit's capacity (ceil(NoP/NoE)) is reached.
-         Navigation toward the assigned exit uses greedy neighbor selection on the
-         per-exit distance map.
+         Calculated once at the beginning of evacuation to avoid dynamic redirection.
+      3. Navigation: Each pedestrian follows greedy neighbor selection on the
+         per-exit distance map toward its assigned exit in free flow.
     """
 
     def __init__(self) -> None:
         # per_exit_dist is based on base_weight (static geometry) — computed once.
         self._cached_per_exit_dist: dict[Exit, dict[tuple[int, int], float]] | None = None
+
+    def reset(self) -> None:
+        """Clears cached distance maps."""
+        self._cached_per_exit_dist = None
 
     # ------------------------------------------------------------------
     # Step 1 — Per-exit distance maps
@@ -178,9 +183,10 @@ class BEMEAlgorithm(IEvacuationAlgorithm):
         """Move one step toward assigned_exit by choosing the neighbor with the
         smallest distance in dist_map.
 
-        Constraints (matching BellmanFord anti-backtracking / occupancy logic):
+        Constraints:
           - Skip the previous position in path_history (anti-backtracking).
-          - Skip occupied cells that are not the assigned exit node.
+          - Assumes free flow: chooses the adjacent cell strictly minimizing remaining
+            distance to assigned_exit without proactively dodging other agents.
           - Fall back to current_pos if no valid neighbor reduces the distance.
         """
         current_pos = agent.current_pos
@@ -197,8 +203,6 @@ class BEMEAlgorithm(IEvacuationAlgorithm):
 
         for neighbor in grid.get_neighbors(current_pos):
             if neighbor == backtrack_node:
-                continue
-            if grid.is_cell_occupied(neighbor) and neighbor != assigned_exit.pos:
                 continue
             neighbor_dist = dist_map.get(neighbor, math.inf)
             if neighbor_dist < best_dist:
@@ -234,17 +238,21 @@ class BEMEAlgorithm(IEvacuationAlgorithm):
             self._cached_per_exit_dist = self._build_per_exit_dist(grid, exits)
         per_exit_dist = self._cached_per_exit_dist
 
-        # Step 2: balanced exit assignment via LSDL/GSDL
-        assignment = self._assign_exits(active_agents, exits, per_exit_dist)
+        # Step 2: balanced exit assignment via LSDL/GSDL (static initial allocation)
+        # Allocate exits only once per agent at start to prevent dynamic redirection / ping-pong.
+        unassigned_agents = [a for a in active_agents if a.assigned_exit is None]
+        if unassigned_agents:
+            new_assignments = self._assign_exits(unassigned_agents, exits, per_exit_dist)
+            for agent, exit_ in new_assignments.items():
+                agent.assigned_exit = exit_
 
         # Step 3: navigate each agent one step toward its assigned exit
         for agent in active_agents:
-            assigned_exit = assignment.get(agent)
+            assigned_exit = agent.assigned_exit
             if assigned_exit is None:
                 requested_moves[agent] = agent.current_pos
                 continue
 
-            agent.assigned_exit = assigned_exit
             dist_map = per_exit_dist.get(assigned_exit, {})
             requested_moves[agent] = self._get_next_hop(
                 grid, agent, assigned_exit, dist_map

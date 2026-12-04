@@ -129,14 +129,17 @@ class TestBuildSafetyLevelMap:
         assert slm[(3, 0)] == 1
         assert slm[(2, 0)] == 2
 
-    def test_hazard_node_removed_from_graph_is_skipped(self):
+    def test_hazard_node_removed_from_graph_seeds_neighbours_at_level_1(self):
+        # When the hazard cell has been removed from the graph (impassable),
+        # its graph-present neighbours must be seeded at safety level 1.
         gm = GridManager(3, 3)
-        gm.add_obstacle(Obstacle((1, 1)))
+        gm.make_impassable((1, 1))
         algo = ECSSNAlgorithm()
         hazard = Hazard((1, 1), risk_radius=1, intensity=1.0)
         slm = algo._build_safety_level_map(gm, [hazard])
-        assert (1, 1) not in slm
-        assert (0, 1) not in slm
+        assert (1, 1) not in slm          # removed node is never inserted
+        assert slm.get((0, 1)) == 1       # direct neighbour is at level 1
+        assert slm.get((1, 0)) == 1
 
 
 # ---------------------------------------------------------------------------

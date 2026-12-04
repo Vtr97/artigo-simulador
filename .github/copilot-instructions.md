@@ -1,0 +1,1 @@
+- always use the .venv environment for development and testing

@@ -4,7 +4,7 @@ from .Entity import Entity
 
 
 class Hazard(Entity):
-    def __init__(self, pos: tuple[int, int], risk_radius: int, intensity: float) -> None:
+    def __init__(self, pos: tuple[int, int], risk_radius: int = 0, intensity: float = 0.0) -> None:
         super().__init__(pos)
         self.risk_radius = risk_radius
         self.intensity = intensity

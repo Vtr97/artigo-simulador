@@ -40,13 +40,12 @@ class TestMinimalScenario:
         assert engine._agents[0].is_evacuated
 
     def test_tet_within_chebyshev_distance(self):
-        # Chebyshev distance (0,0) -> (4,4) = 4 moves.
-        # TET is recorded as the tick index of the last evacuation (0-based),
-        # so TET = 3 for a 4-move optimal path.
+        # Diagonal movement costs sqrt(2). For 4 diagonal steps (0,0) -> (4,4),
+        # travel time is ~5.66 ticks + 1 tick for removal at t+1 = TET 6.
         engine = make_engine(5, 5, [(0, 0)], [(4, 4)])
         summary = engine.run()
         assert summary["tet"] is not None
-        assert summary["tet"] <= 4
+        assert summary["tet"] <= 7
 
     def test_summary_contains_required_keys(self):
         engine = make_engine(5, 5, [(0, 0)], [(4, 4)])
@@ -96,19 +95,28 @@ class TestConflictResolution:
         self.engine = make_engine(5, 5, [(3, 4), (4, 3)], [(4, 4)])
 
     def test_only_one_agent_evacuates_per_tick(self):
-        self.engine.step()  # tick 0
-        evacuated = sum(1 for a in self.engine._agents if a.is_evacuated)
-        assert evacuated == 1
+        self.engine.step()  # tick 0: winning agent enters exit, occupying it
+        assert sum(1 for a in self.engine._agents if a.is_evacuated) == 0
+        self.engine.step()  # tick 1: first agent evacuated, second agent enters exit
+        assert sum(1 for a in self.engine._agents if a.is_evacuated) == 1
+        self.engine.step()  # tick 2: second agent evacuated
+        assert sum(1 for a in self.engine._agents if a.is_evacuated) == 2
 
     def test_both_agents_eventually_evacuate(self):
         self.engine.run()
         assert all(a.is_evacuated for a in self.engine._agents)
 
-    def test_lower_id_agent_evacuates_first(self):
-        self.engine.step()
-        # Agent 0 (lower id) should win the arbitration.
-        assert self.engine._agents[0].is_evacuated
-        assert not self.engine._agents[1].is_evacuated
+    def test_contending_agents_evacuate_sequentially(self):
+        self.engine.step()  # tick 0: one winner enters exit
+        at_exit = [a for a in self.engine._agents if a.current_pos == (4, 4)]
+        assert len(at_exit) == 1
+        other = [a for a in self.engine._agents if a != at_exit[0]][0]
+        assert other.current_pos in [(3, 4), (4, 3)]
+
+        self.engine.step()  # tick 1: winner evacuated, other enters exit
+        assert at_exit[0].is_evacuated
+        assert not other.is_evacuated
+        assert other.current_pos == (4, 4)
 
     def test_no_two_agents_share_cell_during_simulation(self):
         for _ in range(20):
@@ -212,11 +220,26 @@ class TestEdgeCases:
         summary = engine.run()
         assert summary["finalized"] is True
 
-    def test_tet_is_zero_when_agent_adjacent_to_exit(self):
-        # Agent evacuates on tick 0 (the very first step).
+    def test_tet_is_one_when_agent_adjacent_to_exit(self):
+        # Agent reaches exit at tick 0, evacuated at tick 1 (step t+1).
         engine = make_engine(5, 5, [(3, 4)], [(4, 4)])
         summary = engine.run()
-        assert summary["tet"] == 0
+        assert summary["tet"] == 1
+
+    def test_diagonal_movement_takes_more_ticks_than_cardinal(self):
+        # 4 cardinal steps: (0, 4) -> (1, 4) -> (2, 4) -> (3, 4) -> (4, 4) [Exit]
+        engine_cardinal = make_engine(5, 5, [(0, 4)], [(4, 4)])
+        summary_cardinal = engine_cardinal.run()
+
+        # 4 diagonal steps: (0, 0) -> (1, 1) -> (2, 2) -> (3, 3) -> (4, 4) [Exit]
+        engine_diagonal = make_engine(5, 5, [(0, 0)], [(4, 4)])
+        summary_diagonal = engine_diagonal.run()
+
+        # 4 cardinal moves = 4 ticks total (arrives at tick 3, evacuated at tick 4)
+        assert summary_cardinal["tet"] == 4
+        # 4 diagonal moves = 6 ticks total (spends extra ticks on sqrt(2) displacement)
+        assert summary_diagonal["tet"] == 6
+        assert summary_diagonal["tet"] > summary_cardinal["tet"]
 
     def test_aps_equals_one_for_single_step_evacuation(self):
         # Agent takes exactly 1 orthogonal step to exit — APS = real/theoretical = 1.
@@ -242,13 +265,12 @@ class TestEdgeCases:
         assert summary["execution_time"]["mean_per_tick"] >= 0.0
 
     def test_path_history_not_inflated_when_blocked(self):
-        # Tick 0: agent 0 wins arbitration and evacuates; agent 1 is blocked.
+        # Tick 0: one agent wins arbitration; the other is blocked.
         # Blocked agent must not append to path_history.
         engine = make_engine(5, 5, [(3, 4), (4, 3)], [(4, 4)])
         engine.step()
-        agent_1 = engine._agents[1]
-        assert agent_1.current_pos == (4, 3)
-        assert len(agent_1.path_history) == 1
+        blocked = [a for a in engine._agents if a.current_pos in [(3, 4), (4, 3)]][0]
+        assert len(blocked.path_history) == 1
 
     def test_current_tick_starts_at_zero(self):
         engine = make_engine(5, 5, [(0, 0)], [(4, 4)])
@@ -404,10 +426,8 @@ class TestHazardEdgeCases:
 
     def test_hazard_on_path_forces_detour_via_alternative_route(self):
         # Hazard at (2,2) sits on the direct diagonal (0,0)→(4,4).
-        # With intensity=5 the weighted cost of the direct path exceeds
-        # alternative routes, so Bellman-Ford routes the agent around (2,2).
-        # Additionally, the hazard occupies (2,2) in the grid, so the
-        # agent is blocked there even if the pred-map tried to use it.
+        # Hazard cells are removed from the routing graph (impassable), so
+        # every algorithm is forced to detour around (2,2).
         hazard = Hazard(pos=(2, 2), risk_radius=1, intensity=5.0)
         engine = make_engine(5, 5, [(0, 0)], [(4, 4)], hazards=[hazard])
         engine.run(max_ticks=30)
